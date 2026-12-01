@@ -2,7 +2,8 @@
 
 import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { Plus, Search, UserCheck, UserX, Building2 } from 'lucide-react'
+import { toast } from 'sonner'
+import { Plus, Search, UserCheck, UserX, Building2, KeyRound } from 'lucide-react'
 import { PageHeader } from '@/components/ui/PageHeader'
 import { Card } from '@/components/ui/Card'
 import { Badge } from '@/components/ui/Badge'
@@ -25,6 +26,29 @@ export default function ColaboradoresAdminPage() {
   const [loading, setLoading] = useState(true)
   const [searchTerm, setSearchTerm] = useState('')
   const [ativoFilter, setAtivoFilter] = useState('todos')
+  const [resetando, setResetando] = useState<string | null>(null)
+
+  async function handleResetSenha(c: Colaborador) {
+    if (!confirm(`Resetar a senha de ${c.nome} (${c.email}) para a senha padrão "123mudar"?`)) return
+    setResetando(c.id)
+    try {
+      const res = await fetch('/api/admin/colaboradores/reset-senha', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ colaborador_id: c.id }),
+      })
+      if (!res.ok) {
+        const data = await res.json().catch(() => null)
+        toast.error(data?.error || 'Erro ao resetar senha')
+        return
+      }
+      toast.success(`Senha de ${c.nome} resetada para "123mudar"`)
+    } catch {
+      toast.error('Erro ao resetar senha')
+    } finally {
+      setResetando(null)
+    }
+  }
 
   useEffect(() => {
     fetch('/api/admin/colaboradores')
@@ -135,6 +159,18 @@ export default function ColaboradoresAdminPage() {
                       {c.empresas.nome_fantasia}
                     </div>
                   )}
+
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    className="text-amber"
+                    onClick={() => handleResetSenha(c)}
+                    disabled={resetando === c.id}
+                    title='Resetar senha para "123mudar"'
+                    icon={<KeyRound size={14} />}
+                  >
+                    {resetando === c.id ? 'Resetando...' : 'Reset Senha'}
+                  </Button>
                 </div>
               ))}
             </div>
