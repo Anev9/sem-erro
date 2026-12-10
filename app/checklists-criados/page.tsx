@@ -3,7 +3,7 @@
 import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
-import { Calendar, Building2, FileCheck, Eye, User, Copy, Loader2, Pencil } from 'lucide-react'
+import { Calendar, Building2, FileCheck, Eye, User, Copy, Loader2, Pencil, Trash2 } from 'lucide-react'
 import { PageHeader } from '@/components/ui/PageHeader'
 import { Card } from '@/components/ui/Card'
 import { Badge } from '@/components/ui/Badge'
@@ -38,6 +38,7 @@ export default function ChecklistsCriados() {
   const [checklists, setChecklists] = useState<ChecklistCriado[]>([])
   const [loading, setLoading] = useState(true)
   const [duplicandoId, setDuplicandoId] = useState<string | null>(null)
+  const [excluindoId, setExcluindoId] = useState<string | null>(null)
   const [empresas, setEmpresas] = useState<{ id: string; nome_fantasia: string }[]>([])
   const [filtros, setFiltros] = useState({
     empresa_id: '',
@@ -90,6 +91,24 @@ export default function ChecklistsCriados() {
       toast.error(err instanceof Error ? err.message : 'Erro ao duplicar checklist')
     } finally {
       setDuplicandoId(null)
+    }
+  }
+
+  async function excluirChecklist(id: string, nome: string) {
+    if (!confirm(`Tem certeza que deseja excluir "${nome}"? As respostas também serão apagadas.`)) return
+    setExcluindoId(id)
+    try {
+      const res = await fetch(`/api/aluno/checklists-futuros?id=${id}`, { method: 'DELETE' })
+      if (!res.ok) {
+        const data = await res.json().catch(() => null)
+        throw new Error(data?.error || 'Erro ao excluir checklist')
+      }
+      setChecklists(prev => prev.filter(c => c.id !== id))
+      toast.success('Checklist excluído com sucesso!')
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : 'Erro ao excluir checklist')
+    } finally {
+      setExcluindoId(null)
     }
   }
 
@@ -256,6 +275,14 @@ export default function ChecklistsCriados() {
                     icon={<Eye size={16} />}
                   >
                     Ver Detalhes
+                  </Button>
+                  <Button
+                    variant="danger"
+                    onClick={() => excluirChecklist(checklist.id, checklist.nome)}
+                    disabled={excluindoId === checklist.id}
+                    icon={excluindoId === checklist.id ? <Loader2 size={16} className="animate-spin" /> : <Trash2 size={16} />}
+                  >
+                    Excluir
                   </Button>
                 </div>
               </Card>
