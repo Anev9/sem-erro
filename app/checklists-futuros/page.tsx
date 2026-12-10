@@ -149,29 +149,11 @@ export default function ChecklistsFuturosPage() {
     if (!confirm(`Tem certeza que deseja excluir "${nome}"?`)) return
 
     try {
-      // Excluir itens primeiro
-      const { error: errorItens } = await supabase
-        .from('checklist_futuro_itens')
-        .delete()
-        .eq('checklist_futuro_id', id)
-
-      if (errorItens) throw new Error(`Itens: ${errorItens.message}`)
-
-      // Excluir respostas
-      const { error: errorRespostas } = await supabase
-        .from('checklist_respostas')
-        .delete()
-        .eq('checklist_futuro_id', id)
-
-      if (errorRespostas) throw new Error(`Respostas: ${errorRespostas.message}`)
-
-      // Excluir checklist
-      const { error: errorChecklist } = await supabase
-        .from('checklists_futuros')
-        .delete()
-        .eq('id', id)
-
-      if (errorChecklist) throw new Error(`Checklist: ${errorChecklist.message}`)
+      const res = await fetch(`/api/aluno/checklists-futuros?id=${id}`, { method: 'DELETE' })
+      if (!res.ok) {
+        const data = await res.json().catch(() => null)
+        throw new Error(data?.error || 'Erro ao excluir checklist')
+      }
 
       toast.success('Checklist excluído com sucesso!')
       buscarChecklists(userRole === 'admin', userId)
