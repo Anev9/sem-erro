@@ -2,12 +2,18 @@ import { NextRequest, NextResponse } from 'next/server'
 import type { Database } from '@/lib/database.types'
 import { createAdminClient } from '@/lib/supabase-admin'
 import { getAlunoId } from '@/lib/auth'
+import { diaBrasil } from '@/lib/periodo'
 
 const db = createAdminClient
 
 type Empresa = Pick<Database['public']['Tables']['empresas']['Row'], 'id' | 'nome_fantasia'>
 type ChecklistFuturo = Pick<Database['public']['Tables']['checklists_futuros']['Row'], 'id' | 'titulo' | 'empresa_id' | 'colaborador_id' | 'created_at'>
-type Resposta = Pick<Database['public']['Tables']['checklist_respostas']['Row'], 'id' | 'resposta' | 'observacao' | 'item_id' | 'checklist_futuro_id'>
+type Resposta = Pick<Database['public']['Tables']['checklist_respostas']['Row'], 'id' | 'resposta' | 'observacao' | 'item_id' | 'checklist_futuro_id' | 'colaborador_id' | 'respondido_em' | 'data_resposta'>
+
+// Dia (YYYY-MM-DD, fuso do Brasil) em que a resposta foi dada
+function diaDaResposta(r: Resposta): string | null {
+  return diaBrasil(r.respondido_em ?? r.data_resposta)
+}
 type Item = Pick<Database['public']['Tables']['checklist_futuro_itens']['Row'], 'id' | 'titulo'>
 type Colaborador = Pick<Database['public']['Tables']['colaboradores']['Row'], 'id' | 'nome'>
 
@@ -36,34 +42,38 @@ export async function GET(request: NextRequest) {
 
     if (empresaIdsFiltrados.length === 0) return NextResponse.json({ empresas: empresas || [], respostas: [] })
 
-    // 3. Checklists dessas empresas (com filtro de data, se informado)
+    // 3. Checklists dessas empresas. Sem filtro de data aqui: checklists recorrentes
+    // são criados uma vez e respondidos todo dia, então o período filtra as respostas.
     const dataInicio = searchParams.get('data_inicio')
     const dataFim = searchParams.get('data_fim')
 
-    let checklistsQuery = db()
+    const { data: checklists } = await db()
       .from('checklists_futuros')
       .select('id, titulo, empresa_id, colaborador_id, created_at')
       .in('empresa_id', empresaIdsFiltrados)
 
-    if (dataInicio) checklistsQuery = checklistsQuery.gte('created_at', dataInicio)
-    if (dataFim) checklistsQuery = checklistsQuery.lte('created_at', dataFim + 'T23:59:59')
-
-    const { data: checklists } = await checklistsQuery
-
     const checklistIds = (checklists as ChecklistFuturo[] || []).map((c) => c.id)
     if (checklistIds.length === 0) return NextResponse.json({ empresas: empresas || [], respostas: [] })
 
-    // 4. Respostas
-    const query = db()
+    // 4. Respostas, filtradas pelo dia em que foram dadas
+    const { data: respostasTodas, error } = await db()
       .from('checklist_respostas')
-      .select('id, resposta, observacao, item_id, checklist_futuro_id')
+      .select('id, resposta, observacao, item_id, checklist_futuro_id, colaborador_id, respondido_em, data_resposta')
       .in('checklist_futuro_id', checklistIds)
-      .order('id', { ascending: false })
+      .order('respondido_em', { ascending: false, nullsFirst: false })
 
-    const { data: respostasRaw, error } = await query
     if (error) return NextResponse.json({ error: error.message }, { status: 500 })
 
-    if (!respostasRaw || respostasRaw.length === 0) {
+    const respostasRaw = (respostasTodas as Resposta[] || []).filter((r) => {
+      if (!dataInicio && !dataFim) return true
+      const dia = diaDaResposta(r)
+      if (!dia) return false
+      if (dataInicio && dia < dataInicio) return false
+      if (dataFim && dia > dataFim) return false
+      return true
+    })
+
+    if (respostasRaw.length === 0) {
       return NextResponse.json({ empresas: empresas || [], respostas: [] })
     }
 
@@ -74,10 +84,12 @@ export async function GET(request: NextRequest) {
       .select('id, titulo')
       .in('id', itemIds)
 
-    // 6. Colaboradores
-    const colaboradorIds = [...new Set(
-      (checklists as ChecklistFuturo[] || []).filter((c) => c.colaborador_id).map((c) => c.colaborador_id as string)
-    )]
+    // 6. Colaboradores: quem respondeu cada item (um checklist pode ter vários
+    // responsáveis); o colaborador_id do checklist só guarda o primeiro deles
+    const colaboradorIds = [...new Set([
+      ...(respostasRaw as Resposta[]).map((r) => r.colaborador_id),
+      ...(checklists as ChecklistFuturo[] || []).map((c) => c.colaborador_id),
+    ].filter((id): id is string => !!id))]
     const { data: colaboradores } = colaboradorIds.length > 0
       ? await db().from('colaboradores').select('id, nome').in('id', colaboradorIds)
       : { data: [] }
@@ -95,15 +107,15 @@ export async function GET(request: NextRequest) {
       const checklist = r.checklist_futuro_id ? checklistsMap[r.checklist_futuro_id] : null
       const item = r.item_id ? itensMap[r.item_id] : null
       const empresa = checklist?.empresa_id ? empresasMap[checklist.empresa_id] : null
-      const colaborador = checklist?.colaborador_id ? colaboradoresMap[checklist.colaborador_id] : null
+      const colaboradorId = r.colaborador_id ?? checklist?.colaborador_id
+      const colaborador = colaboradorId ? colaboradoresMap[colaboradorId] : null
 
       const resultadoMapeado: string =
         r.resposta === 'sim' ? 'conforme' :
         r.resposta === 'nao' ? 'nao_conforme' : 'na'
 
-      const dataFormatada = checklist?.created_at
-        ? new Date(checklist.created_at).toLocaleDateString('pt-BR')
-        : ''
+      const dia = diaDaResposta(r) ?? diaBrasil(checklist?.created_at)
+      const dataFormatada = dia ? dia.split('-').reverse().join('/') : ''
 
       return {
         id: r.id,
